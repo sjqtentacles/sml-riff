@@ -41,7 +41,8 @@ Riff.findAll "IART" tree             (* every matching leaf *)
 
 `parseTree` raises `Riff.Format` on a bad magic, a truncated header, a
 container too small to hold its form 4cc, or a declared size that overruns the
-buffer.
+buffer. `encodeTree` raises it for an id or form that is not exactly 4 bytes, a
+container tag other than `RIFF`/`LIST`, or a leaf whose id is one of those tags.
 
 ## Example
 
@@ -68,7 +69,8 @@ Tree API: nested RIFF/LIST containers:
 
 Each chunk has a 4-byte ASCII id, a 4-byte little-endian size, and a data
 payload. Chunks are padded to even byte boundaries per the RIFF specification.
-`decode` raises `Riff.Format` on truncated or malformed input.
+`decode` raises `Riff.Format` on truncated or malformed input, and `encode`
+raises it for a chunk id that is not exactly 4 bytes.
 
 ## Known limitations
 
@@ -79,7 +81,7 @@ payload. Chunks are padded to even byte boundaries per the RIFF specification.
 - **No endianness conversion**: data payloads are passed through as-is. It is
   the caller's responsibility to pack/unpack multi-byte values correctly.
 - **Maximum chunk size**: limited by `Int.maxInt`; not suitable for chunks > 2 GB
-  on 32-bit platforms.
+  on 32-bit platforms (a declared size that does not fit raises `Riff.Format`).
 
 ## Installing with smlpkg
 

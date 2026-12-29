@@ -12,18 +12,41 @@ struct
   fun pow256 0 = 1 | pow256 i = 256 * pow256 (i - 1)
 
   fun u32 n =
-    Buffer.build (fn b =>
-      let fun byte i = Buffer.addChar b (Char.chr ((n div pow256 i) mod 256))
-      in List.app byte [0,1,2,3] end)
+    if LargeInt.fromInt n > 4294967295 then raise Format "size does not fit in 32 bits"
+    else
+      Buffer.build (fn b =>
+        let fun byte i = Buffer.addChar b (Char.chr ((n div pow256 i) mod 256))
+        in List.app byte [0,1,2,3] end)
 
+  (* LargeInt: a 32-bit size field does not fit MLton's default int. *)
   fun readU32 s off =
-    let fun b i = Char.ord (String.sub (s, off + i))
+    let fun b i = LargeInt.fromInt (Char.ord (String.sub (s, off + i)))
     in b 0 + 256 * b 1 + 65536 * b 2 + 16777216 * b 3 end
 
+  (* Ids, tags and forms occupy exactly four bytes on disk. *)
+  fun fourCC what t =
+    if String.size t = 4 then t
+    else raise Format (what ^ " '" ^ t ^ "' is not 4 bytes")
+
   fun encodeChunk { id, data } =
-    let val sz = String.size data
+    let val id = fourCC "chunk id" id
+        val sz = String.size data
         val body = if sz mod 2 = 1 then data ^ "\000" else data
     in id ^ u32 sz ^ body end
+
+  (* Read the chunk header at `off`, returning (tag, bodyStart, size, next).
+     `stop` is the exclusive byte limit the chunk must not exceed; `next` may be
+     one past it when the final pad byte is missing. *)
+  fun readHeader s stop off =
+    let
+      val () = if stop - off < 8 then raise Format "truncated chunk header" else ()
+      val tag = String.substring (s, off, 4)
+      val size = readU32 s (off + 4)
+      val bodyStart = off + 8
+      val () = if size > LargeInt.fromInt (stop - bodyStart)
+               then raise Format ("chunk '" ^ tag ^ "' overruns buffer") else ()
+      val sz = LargeInt.toInt size
+    in (tag, bodyStart, sz, bodyStart + pad4 sz) end
 
   fun encode chunks =
     let val body = String.concat (List.map encodeChunk chunks)
@@ -34,16 +57,14 @@ struct
     else
       let
         fun readChunks off stop acc =
-          if off + 8 > stop then rev acc
+          if off >= stop then rev acc
           else
             let
-              val id = String.substring (s, off, 4)
-              val sz = readU32 s (off + 4)
-              val data = String.substring (s, off + 8, sz)
-              val next = off + 8 + pad4 sz
+              val (id, bodyStart, sz, next) = readHeader s stop off
+              val data = String.substring (s, bodyStart, sz)
             in readChunks next stop ({ id = id, data = data } :: acc) end
-        val riffSize = readU32 s 4
-      in readChunks 12 (8 + riffSize) [] end
+        val (_, bodyStart, riffSize, _) = readHeader s (String.size s) 0
+      in readChunks 12 (bodyStart + riffSize) [] end
 
   (* --- nested (tree) API --- *)
 
@@ -53,13 +74,7 @@ struct
      exclusive byte limit this chunk must not exceed. *)
   fun parseChunkAt s stop off =
     let
-      val () = if off + 8 > stop then raise Format "truncated chunk header" else ()
-      val tag = String.substring (s, off, 4)
-      val sz = readU32 s (off + 4)
-      val bodyStart = off + 8
-      val () = if sz < 0 orelse bodyStart + sz > stop
-               then raise Format ("chunk '" ^ tag ^ "' overruns buffer") else ()
-      val next = bodyStart + pad4 sz
+      val (tag, bodyStart, sz, next) = readHeader s stop off
     in
       if isContainerTag tag then
         let
@@ -67,7 +82,7 @@ struct
           val form = String.substring (s, bodyStart, 4)
           val childStop = bodyStart + sz
           fun loop o2 acc =
-            if o2 + 8 > childStop then List.rev acc
+            if o2 >= childStop then List.rev acc
             else
               let val (child, o3) = parseChunkAt s childStop o2
               in loop o3 (child :: acc) end
@@ -88,9 +103,14 @@ struct
 
   fun encodeTree node =
     case node of
-        Leaf c => encodeChunk c
+        Leaf c =>
+          if isContainerTag (#id c)
+          then raise Format ("leaf id '" ^ #id c ^ "' is a container tag")
+          else encodeChunk c
       | Container { tag, form, children } =>
-          let val body = form ^ String.concat (List.map encodeTree children)
+          let val () = if isContainerTag tag then ()
+                       else raise Format ("container tag '" ^ tag ^ "' is not RIFF or LIST")
+              val body = fourCC "form" form ^ String.concat (List.map encodeTree children)
           in tag ^ u32 (String.size body) ^ body end
 
   (* depth-first traversal collecting matching leaves *)

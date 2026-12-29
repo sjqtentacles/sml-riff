@@ -61,5 +61,67 @@ struct
     (* declared size overruns the buffer *)
     val overrun = "RIFF" ^ "\255\255\255\127" ^ "WAVE"
     val () = checkRaises "parseTree overrun" (fn () => ignore (R.parseTree overrun))
+
+    (* checkRaises accepts any exception; these must be Format itself *)
+    fun checkFormat name thunk =
+      checkBool name (true, (ignore (thunk ()); false)
+                            handle R.Format _ => true | _ => false)
+
+    val () = section "decode raises Format on bad sizes"
+    val () = checkString "encoded size" ("36", Int.toString (String.size enc))
+    val () = checkFormat "decode, last byte dropped"
+               (fn () => R.decode (String.substring (enc, 0, String.size enc - 1)))
+    val () = checkFormat "decode, RIFF size past end"
+               (fn () => R.decode "RIFF\100\000\000\000WAVE")
+    val () = checkFormat "decode, RIFF size one past end"
+               (fn () => R.decode "RIFF\005\000\000\000WAVE")
+    val () = checkInt "decode, RIFF size exact"
+               (0, List.length (R.decode "RIFF\004\000\000\000WAVE"))
+    val () = checkFormat "decode, RIFF size 0xFFFFFFFF"
+               (fn () => R.decode ("RIFF\255\255\255\255" ^ String.extract (enc, 8, NONE)))
+    val () = checkFormat "decode, chunk size past RIFF end"
+               (fn () => R.decode "RIFF\012\000\000\000WAVEdata\001\000\000\000")
+    val () = checkFormat "decode, chunk size 0xFFFFFFFF"
+               (fn () => R.decode "RIFF\012\000\000\000WAVEdata\255\255\255\255")
+    val () = checkFormat "decode, truncated chunk header"
+               (fn () => R.decode "RIFF\008\000\000\000WAVEfmt ")
+
+    val () = section "parseTree raises Format on bad sizes"
+    val () = checkFormat "size 0x7FFFFFFF" (fn () => R.parseTree overrun)
+    val () = checkFormat "size 0x80000000"
+               (fn () => R.parseTree "RIFF\000\000\000\128WAVE")
+    val () = checkFormat "child size 0xFFFFFFFF"
+               (fn () => R.parseTree "RIFF\012\000\000\000WAVEdata\255\255\255\255")
+    val () = checkFormat "4 stray bytes in container"
+               (fn () => R.parseTree "RIFF\008\000\000\000WAVEfmt ")
+    val () = checkFormat "7 stray bytes in container"
+               (fn () => R.parseTree "RIFF\011\000\000\000WAVEfmt \000\000\000")
+    val () = checkBool "empty child chunk is complete"
+               (true, R.parseTree "RIFF\012\000\000\000WAVEfmt \000\000\000\000"
+                      = R.Container { tag = "RIFF", form = "WAVE"
+                                    , children = [ R.Leaf { id = "fmt ", data = "" } ] })
+    val () = checkInt "missing final pad byte is accepted"
+               (1, List.length (R.findAll "data"
+                     (R.parseTree "RIFF\013\000\000\000WAVEdata\001\000\000\000a")))
+
+    val () = section "writers reject ids that cannot be read back"
+    fun riff children = R.Container { tag = "RIFF", form = "WAVE", children = children }
+    val () = checkFormat "encode, 3-byte id"
+               (fn () => R.encode [ { id = "fmt", data = "abcd" } ])
+    val () = checkFormat "encode, 5-byte id"
+               (fn () => R.encode [ { id = "fmt  ", data = "abcd" } ])
+    val () = checkFormat "encodeTree, 3-byte leaf id"
+               (fn () => R.encodeTree (riff [ R.Leaf { id = "fmt", data = "" } ]))
+    val () = checkFormat "encodeTree, leaf id LIST"
+               (fn () => R.encodeTree (riff [ R.Leaf { id = "LIST", data = "ab" } ]))
+    val () = checkFormat "encodeTree, leaf id RIFF"
+               (fn () => R.encodeTree (riff [ R.Leaf { id = "RIFF", data = "abcd" } ]))
+    val () = checkFormat "encodeTree, 3-byte form"
+               (fn () => R.encodeTree (R.Container { tag = "RIFF", form = "WAV", children = [] }))
+    val () = checkFormat "encodeTree, container tag JUNK"
+               (fn () => R.encodeTree (R.Container { tag = "JUNK", form = "WAVE", children = [] }))
+    (* the flat API reads a LIST as one raw chunk, so it must write one too *)
+    val list = [ { id = "LIST", data = "INFO" } ]
+    val () = checkBool "flat LIST chunk round-trips" (true, R.decode (R.encode list) = list)
   in Harness.run () end
 end
