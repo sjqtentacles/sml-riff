@@ -56,15 +56,21 @@ struct
     if String.size s < 12 orelse String.substring (s, 0, 4) <> "RIFF" then raise Format "not RIFF"
     else
       let
-        fun readChunks off stop acc =
-          if off >= stop then rev acc
+        val total = String.size s
+        (* The RIFF size may count a final pad byte that the file lacks, so it
+           may reach one past the end, but only when the last chunk is odd. *)
+        val (_, bodyStart, riffSize, _) = readHeader s (total + 1) 0
+        val stop = bodyStart + riffSize
+        val limit = Int.min (stop, total)
+        fun readChunks off acc =
+          if off >= limit then
+            if off < stop then raise Format "chunk 'RIFF' overruns buffer" else rev acc
           else
             let
-              val (id, bodyStart, sz, next) = readHeader s stop off
+              val (id, bodyStart, sz, next) = readHeader s limit off
               val data = String.substring (s, bodyStart, sz)
-            in readChunks next stop ({ id = id, data = data } :: acc) end
-        val (_, bodyStart, riffSize, _) = readHeader s (String.size s) 0
-      in readChunks 12 (bodyStart + riffSize) [] end
+            in readChunks next ({ id = id, data = data } :: acc) end
+      in readChunks 12 [] end
 
   (* --- nested (tree) API --- *)
 

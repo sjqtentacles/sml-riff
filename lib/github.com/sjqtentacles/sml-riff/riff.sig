@@ -9,7 +9,8 @@ sig
 
   (* `encode` raises Format if an id is not exactly 4 bytes or a size does not
      fit the 32-bit size field. `decode` raises Format on a bad magic, a
-     truncated chunk header, or a declared size that overruns the buffer. *)
+     truncated chunk header, or a declared size that overruns the buffer; a
+     missing pad byte after the last chunk is accepted. *)
   val encode : chunk list -> string
   val decode : string -> chunk list
 

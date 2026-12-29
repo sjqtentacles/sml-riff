@@ -77,6 +77,18 @@ struct
                (fn () => R.decode "RIFF\005\000\000\000WAVE")
     val () = checkInt "decode, RIFF size exact"
                (0, List.length (R.decode "RIFF\004\000\000\000WAVE"))
+    fun oneChunk (riffSize, sz, data) =
+      R.decode ("RIFF" ^ str (chr riffSize) ^ "\000\000\000WAVEdata"
+                ^ str (chr sz) ^ "\000\000\000" ^ data)
+    val odd = [ { id = "data", data = "a" } ]
+    val () = checkBool "decode, missing pad byte not counted in the RIFF size"
+               (true, oneChunk (13, 1, "a") = odd)
+    val () = checkBool "decode, missing pad byte counted in the RIFF size"
+               (true, (oneChunk (14, 1, "a") = odd) handle _ => false)
+    val () = checkFormat "decode, RIFF size one past the missing pad byte"
+               (fn () => oneChunk (15, 1, "a"))
+    val () = checkFormat "decode, RIFF size one past an even last chunk"
+               (fn () => oneChunk (15, 2, "ab"))
     val () = checkFormat "decode, RIFF size 0xFFFFFFFF"
                (fn () => R.decode ("RIFF\255\255\255\255" ^ String.extract (enc, 8, NONE)))
     val () = checkFormat "decode, chunk size past RIFF end"
