@@ -6,6 +6,11 @@ sig
   exception Format of string
 
   (* --- flat API (unchanged) --- *)
+
+  (* `encode` raises Format if an id is not exactly 4 bytes or a size does not
+     fit the 32-bit size field. `decode` raises Format on a bad magic, a
+     truncated chunk header, or a declared size that overruns the buffer; a
+     missing pad byte after the last chunk is accepted. *)
   val encode : chunk list -> string
   val decode : string -> chunk list
 
@@ -26,7 +31,9 @@ sig
   val parseTree : string -> node
 
   (* Serialize a tree back to bytes (inverse of parseTree for well-formed
-     input; even-byte padding is reapplied). *)
+     input; even-byte padding is reapplied). Raises Format if an id or form is
+     not exactly 4 bytes, a container tag is not "RIFF"/"LIST", a leaf id is
+     one of those tags, or a size does not fit the 32-bit size field. *)
   val encodeTree : node -> string
 
   (* Depth-first search for the first leaf chunk with the given id. *)
